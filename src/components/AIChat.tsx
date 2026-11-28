@@ -103,7 +103,7 @@ const AIChat: React.FC<AIChatProps> = ({ apiKey, unit = 'lbs', onNavigateToLogge
       }));
 
       const chat = model.startChat({ history: history });
-      const prompt = `[内部データ・最近のログ共有（ユーザーには見えない想定のデータですが、回答の参考にしてください）]\n${workoutContext}\n\n[ユーザーからのメッセージ]\n${textToSend.trim()}`;
+      const prompt = `[内部データ・最近のログ共有（ユーザーには見えないデータ。回答の参考にするだけで、内容を復唱しないこと）]\n${workoutContext}\n\n[ユーザーからのメッセージ]\n${textToSend.trim()}`;
       
       const result = await chat.sendMessage(prompt);
       const response = await result.response;
