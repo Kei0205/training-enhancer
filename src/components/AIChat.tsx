@@ -5,6 +5,7 @@ import { AI_SYSTEM_PROMPT } from '../constants';
 import { parseAIWorkoutText } from '../utils/parser';
 import { fetchWorkouts, fetchWeights, saveWorkout } from '../utils/supabaseApi';
 import { buildTrainingContext } from '../utils/aiContext';
+import { getModelCandidates } from '../utils/aiModel';
 import { parseISO } from 'date-fns';
 
 interface AIChatProps {
@@ -74,7 +75,7 @@ const AIChat: React.FC<AIChatProps> = ({ apiKey, unit = 'lbs', onNavigateToLogge
 
     try {
       const genAI = new GoogleGenerativeAI(apiKey);
-      const model = genAI.getGenerativeModel({ model: 'gemini-3.6-flash', systemInstruction: AI_SYSTEM_PROMPT });
+      const modelNames = await getModelCandidates(apiKey);
 
       const todayString = new Date().toLocaleDateString('ja-JP', { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' });
       let workoutContext = `システム情報：本日の日付は ${todayString} です。何日前のトレーニングかなどを計算する際の絶対的な基準としてください。\n\n`;
@@ -102,12 +103,25 @@ const AIChat: React.FC<AIChatProps> = ({ apiKey, unit = 'lbs', onNavigateToLogge
         parts: [{ text: msg.content }]
       }));
 
-      const chat = model.startChat({ history: history });
       const prompt = `[内部データ・最近のログ共有（ユーザーには見えないデータ。回答の参考にするだけで、内容を復唱しないこと）]\n${workoutContext}\n\n[ユーザーからのメッセージ]\n${textToSend.trim()}`;
       
-      const result = await chat.sendMessage(prompt);
-      const response = await result.response;
-      const text = response.text();
+      // Try the strongest model first; fall back (e.g. on free-tier quota limits)
+      let text = '';
+      let lastError: any = null;
+      for (const modelName of modelNames) {
+        try {
+          const model = genAI.getGenerativeModel({ model: modelName, systemInstruction: AI_SYSTEM_PROMPT });
+          const chat = model.startChat({ history: history });
+          const result = await chat.sendMessage(prompt);
+          text = result.response.text();
+          lastError = null;
+          break;
+        } catch (e) {
+          console.warn(`Model ${modelName} failed`, e);
+          lastError = e;
+        }
+      }
+      if (lastError) throw lastError;
 
       setMessages(prev => [...prev, { role: 'model', content: text }]);
     } catch (error: any) {

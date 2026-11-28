@@ -55,6 +55,18 @@ export const buildTrainingContext = (
       text += `記録開始（${first.date} ${first.weight}${unit}）からの平均変化: ${formatSigned(perWeek)}${unit}/週\n`;
     }
 
+    // Monthly averages over the whole history for the long-term trend
+    const monthly = new Map<string, number[]>();
+    sortedWeights.forEach(w => {
+      const m = w.date.slice(0, 7);
+      monthly.set(m, [...(monthly.get(m) || []), w.weight]);
+    });
+    if (monthly.size >= 2) {
+      text += '月平均（全期間）: ' + [...monthly.entries()]
+        .map(([m, ws]) => `${m} ${(ws.reduce((x, y) => x + y, 0) / ws.length).toFixed(1)}`)
+        .join(', ') + '\n';
+    }
+
     const recent = sortedWeights.filter(w => w.date >= detailFrom);
     if (recent.length > 0) {
       text += `直近${DETAIL_DAYS}日の記録: ` + recent.map(w => `${w.date.slice(5)} ${w.weight}`).join(', ') + '\n';
@@ -63,16 +75,18 @@ export const buildTrainingContext = (
 
   // --- Per-exercise progression over the whole history ---
   const sortedWorkouts = [...workouts].filter(w => toTime(w.date) > 0).sort((a, b) => toTime(a.date) - toTime(b.date));
-  const progress = new Map<string, { firstDate: string; firstBest: string; lastDate: string; lastBest: string; best: string; bestValue: number; sessions: number }>();
+  const progress = new Map<string, { firstDate: string; firstBest: string; lastDate: string; lastBest: string; best: string; bestValue: number; sessions: number; monthly: Map<string, { text: string; value: number }> }>();
   sortedWorkouts.forEach(w => {
     (w.exercises || []).forEach(ex => {
       if (!ex?.name || !Array.isArray(ex.sets) || ex.sets.length === 0) return;
       const top = ex.sets.reduce((a, b) => (parseSetWeight(b.weight) > parseSetWeight(a.weight) ? b : a));
       const topText = `${top.weight}*${top.reps}`;
       const topValue = parseSetWeight(top.weight);
-      const entry = progress.get(ex.name);
+      const month = w.date.slice(0, 7);
+      let entry = progress.get(ex.name);
       if (!entry) {
-        progress.set(ex.name, { firstDate: w.date, firstBest: topText, lastDate: w.date, lastBest: topText, best: topText, bestValue: topValue, sessions: 1 });
+        entry = { firstDate: w.date, firstBest: topText, lastDate: w.date, lastBest: topText, best: topText, bestValue: topValue, sessions: 1, monthly: new Map() };
+        progress.set(ex.name, entry);
       } else {
         entry.lastDate = w.date;
         entry.lastBest = topText;
@@ -82,8 +96,26 @@ export const buildTrainingContext = (
           entry.bestValue = topValue;
         }
       }
+      const m = entry.monthly.get(month);
+      if (!m || topValue > m.value) entry.monthly.set(month, { text: topText, value: topValue });
     });
   });
+
+  // --- Training frequency per body part by month ---
+  if (sortedWorkouts.length > 0) {
+    const freq = new Map<string, Map<string, number>>();
+    sortedWorkouts.forEach(w => {
+      const m = w.date.slice(0, 7);
+      const parts = freq.get(m) || new Map<string, number>();
+      parts.set(w.bodyPart || '不明', (parts.get(w.bodyPart || '不明') || 0) + 1);
+      freq.set(m, parts);
+    });
+    text += `\n【月別のトレーニング回数（部位別）】\n`;
+    [...freq.entries()].forEach(([m, parts]) => {
+      const total = [...parts.values()].reduce((x, y) => x + y, 0);
+      text += `${m}: 計${total}回（` + [...parts.entries()].map(([p, c]) => `${p}${c}`).join('、') + '）\n';
+    });
+  }
 
   text += `\n【種目別の推移（全期間・各回の最高重量セット）】\n`;
   if (progress.size === 0) {
@@ -93,6 +125,9 @@ export const buildTrainingContext = (
       .sort((a, b) => b[1].lastDate.localeCompare(a[1].lastDate))
       .forEach(([name, p]) => {
         text += `${name}: 初回 ${p.firstDate} ${p.firstBest} → 最新 ${p.lastDate} ${p.lastBest} / 自己ベスト ${p.best} / 計${p.sessions}回\n`;
+        if (p.monthly.size >= 2) {
+          text += `  月別最高: ` + [...p.monthly.entries()].map(([m, v]) => `${m} ${v.text}`).join(' → ') + '\n';
+        }
       });
   }
 
