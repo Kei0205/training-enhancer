@@ -6,6 +6,7 @@ import { parseAIWorkoutText } from '../utils/parser';
 import { fetchWorkouts, fetchWeights, saveWorkout } from '../utils/supabaseApi';
 import { buildTrainingContext } from '../utils/aiContext';
 import { getModelCandidates, type AIMode } from '../utils/aiModel';
+import { sendClaudeChat, getClaudeKey, describeClaudeError, CLAUDE_KEY_STORAGE } from '../utils/claudeChat';
 import { parseISO } from 'date-fns';
 
 interface AIChatProps {
@@ -43,6 +44,20 @@ const AIChat: React.FC<AIChatProps> = ({ apiKey, unit = 'lbs', onNavigateToLogge
     localStorage.setItem('ai_mode', next);
   };
   const [isLoading, setIsLoading] = useState(false);
+  const [streamingText, setStreamingText] = useState('');
+  const [claudeKey, setClaudeKey] = useState(getClaudeKey);
+  const editClaudeKey = () => {
+    const entered = window.prompt('Claude の API キーを貼り付けてください（空欄で削除して Gemini に戻す）', claudeKey);
+    if (entered === null) return;
+    const key = entered.trim();
+    try {
+      if (key) localStorage.setItem(CLAUDE_KEY_STORAGE, key);
+      else localStorage.removeItem(CLAUDE_KEY_STORAGE);
+    } catch {
+      // storage unavailable; keep the key for this session only
+    }
+    setClaudeKey(key);
+  };
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [alertMessage, setAlertMessage] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -53,7 +68,7 @@ const AIChat: React.FC<AIChatProps> = ({ apiKey, unit = 'lbs', onNavigateToLogge
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+  }, [messages, streamingText]);
 
   const handleClearChatClick = () => {
     setShowConfirmModal(true);
@@ -72,7 +87,7 @@ const AIChat: React.FC<AIChatProps> = ({ apiKey, unit = 'lbs', onNavigateToLogge
 
   const handleSend = async (messageText?: string) => {
     const textToSend = typeof messageText === 'string' ? messageText : input;
-    if (!textToSend.trim() || !apiKey) return;
+    if (!textToSend.trim() || (!apiKey && !claudeKey)) return;
 
     setInput('');
     const newMessages: Message[] = [...messages, { role: 'user', content: textToSend.trim() }];
@@ -80,9 +95,6 @@ const AIChat: React.FC<AIChatProps> = ({ apiKey, unit = 'lbs', onNavigateToLogge
     setIsLoading(true);
 
     try {
-      const genAI = new GoogleGenerativeAI(apiKey);
-      const modelNames = await getModelCandidates(apiKey, mode);
-
       const todayString = new Date().toLocaleDateString('ja-JP', { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' });
       let workoutContext = `システム情報：本日の日付は ${todayString} です。何日前のトレーニングかなどを計算する際の絶対的な基準としてください。\n\n`;
       try {
@@ -111,6 +123,27 @@ const AIChat: React.FC<AIChatProps> = ({ apiKey, unit = 'lbs', onNavigateToLogge
 
       const prompt = `[内部データ・最近のログ共有（ユーザーには見えないデータ。回答の参考にするだけで、内容を復唱しないこと）]\n${workoutContext}\n\n[ユーザーからのメッセージ]\n${textToSend.trim()}`;
       
+      if (claudeKey) {
+        try {
+          const text = await sendClaudeChat({
+            apiKey: claudeKey,
+            system: AI_SYSTEM_PROMPT,
+            history: validHistoryMessages,
+            prompt,
+            mode,
+            onText: setStreamingText,
+          });
+          setMessages(prev => [...prev, { role: 'model', content: text }]);
+        } catch (e) {
+          console.error(e);
+          setMessages(prev => [...prev, { role: 'model', content: `エラーが発生しました。\nエラー内容: ${describeClaudeError(e)}` }]);
+        }
+        return;
+      }
+
+      const genAI = new GoogleGenerativeAI(apiKey);
+      const modelNames = await getModelCandidates(apiKey, mode);
+
       // Try the strongest model first; fall back (e.g. on free-tier quota limits)
       let text = '';
       let lastError: any = null;
@@ -138,6 +171,7 @@ const AIChat: React.FC<AIChatProps> = ({ apiKey, unit = 'lbs', onNavigateToLogge
       }]);
     } finally {
       setIsLoading(false);
+      setStreamingText('');
     }
   };
 
@@ -206,7 +240,7 @@ const AIChat: React.FC<AIChatProps> = ({ apiKey, unit = 'lbs', onNavigateToLogge
     });
   };
 
-  if (!apiKey) {
+  if (!apiKey && !claudeKey) {
     return (
       <div style={{ maxWidth: '800px', margin: '0 auto', width: '100%', textAlign: 'center', padding: '4rem 0' }}>
         <AlertCircle size={48} style={{ color: 'var(--warning)', margin: '0 auto 1rem' }} />
@@ -295,7 +329,15 @@ const AIChat: React.FC<AIChatProps> = ({ apiKey, unit = 'lbs', onNavigateToLogge
               )}
             </div>
           ))}
-          {isLoading && (
+          {isLoading && streamingText && (
+            <div style={{ display: 'flex', gap: '1rem', alignSelf: 'flex-start', maxWidth: '85%' }}>
+              <img src="/dog-icon.png" alt="AI" style={{ width: '40px', height: '40px', borderRadius: '50%', flexShrink: 0, boxShadow: 'var(--shadow-sm)', border: '2px solid white', backgroundColor: 'white', objectFit: 'cover' }} />
+              <div style={{ backgroundColor: 'rgba(255,255,255,0.85)', padding: '1rem', borderRadius: 'var(--radius-lg)', borderTopLeftRadius: 0, border: '1px solid rgba(255,255,255,0.9)', boxShadow: 'var(--shadow-sm)', whiteSpace: 'pre-wrap' }}>
+                {streamingText}
+              </div>
+            </div>
+          )}
+          {isLoading && !streamingText && (
             <div style={{ display: 'flex', gap: '1rem', alignSelf: 'flex-start' }}>
               <img 
                 src="/dog-icon.png" 
@@ -350,6 +392,15 @@ const AIChat: React.FC<AIChatProps> = ({ apiKey, unit = 'lbs', onNavigateToLogge
               title="速い: すぐ返答 / じっくり: 賢いが遅い"
             >
               {mode === 'smart' ? '🧠 じっくり' : '⚡ 速い'}
+            </button>
+            <button
+              className="action-button secondary"
+              style={{ fontSize: '0.85rem', padding: '0.4rem 1rem', borderRadius: 'var(--radius-full)' }}
+              onClick={editClaudeKey}
+              disabled={isLoading}
+              title="Claude の API キーを設定すると Claude で返答します"
+            >
+              {claudeKey ? '🤖 Claude' : '🔑 Claudeを使う'}
             </button>
             <button 
               className="action-button secondary"
