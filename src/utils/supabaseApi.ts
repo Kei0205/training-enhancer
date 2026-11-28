@@ -18,6 +18,41 @@ const saveLocalWorkouts = (workouts: DailyWorkout[]) => {
   localStorage.setItem('training_workouts', JSON.stringify(workouts));
 };
 
+// Workouts whose save to Supabase failed. Without this, the next fetch
+// overwrites local storage with the server copy and the workout is lost.
+const UNSYNCED_KEY = 'training_workouts_unsynced';
+
+const getUnsynced = (): Record<string, DailyWorkout> => {
+  try {
+    return JSON.parse(localStorage.getItem(UNSYNCED_KEY) || '{}') || {};
+  } catch {
+    return {};
+  }
+};
+
+const setUnsynced = (map: Record<string, DailyWorkout>) => {
+  localStorage.setItem(UNSYNCED_KEY, JSON.stringify(map));
+};
+
+const markUnsynced = (workout: DailyWorkout) => setUnsynced({ ...getUnsynced(), [workout.id]: workout });
+
+const clearUnsynced = (id: string) => {
+  const map = getUnsynced();
+  if (map[id]) {
+    delete map[id];
+    setUnsynced(map);
+  }
+};
+
+export const hasUnsyncedWorkouts = () => Object.keys(getUnsynced()).length > 0;
+
+const toRow = (w: DailyWorkout) => ({
+  id: w.id,
+  date: w.date,
+  body_part: w.bodyPart,
+  exercises: w.exercises
+});
+
 export const fetchWorkouts = async (): Promise<DailyWorkout[]> => {
   const supabase = getSupabase();
   if (!supabase) {
@@ -34,12 +69,30 @@ export const fetchWorkouts = async (): Promise<DailyWorkout[]> => {
     return getLocalWorkouts(); // Fallback on error
   }
 
-  const parsedData = data.map(item => ({
+  const parsedData: DailyWorkout[] = data.map(item => ({
     id: item.id,
     date: item.date,
     bodyPart: item.body_part,
     exercises: item.exercises
   }));
+
+  // Keep workouts that never reached the server, and retry uploading them
+  const unsynced = Object.values(getUnsynced());
+  if (unsynced.length > 0) {
+    unsynced.forEach(w => {
+      const i = parsedData.findIndex(p => p.id === w.id);
+      if (i >= 0) parsedData[i] = w;
+      else parsedData.push(w);
+    });
+    parsedData.sort((a, b) => b.date.localeCompare(a.date));
+    const { error: retryError } = await supabase.from('workouts').upsert(unsynced.map(toRow), { onConflict: 'id' });
+    if (retryError) {
+      console.error('Retrying unsynced workouts failed:', retryError);
+    } else {
+      setUnsynced({});
+    }
+  }
+
   saveLocalWorkouts(parsedData);
   return parsedData;
 };
@@ -60,12 +113,7 @@ export const saveWorkout = async (workout: DailyWorkout): Promise<boolean> => {
 
   const { error } = await supabase
     .from('workouts')
-    .upsert({
-      id: workout.id,
-      date: workout.date,
-      body_part: workout.bodyPart,
-      exercises: workout.exercises
-    }, { onConflict: 'id' });
+    .upsert(toRow(workout), { onConflict: 'id' });
 
   const local = getLocalWorkouts();
   const existingIndex = local.findIndex(w => w.id === workout.id);
@@ -77,9 +125,11 @@ export const saveWorkout = async (workout: DailyWorkout): Promise<boolean> => {
   saveLocalWorkouts(local);
 
   if (error) {
-    console.error('Error saving workout (falling back to local):', error);
+    console.error('Error saving workout (kept locally, will retry):', error);
+    markUnsynced(workout);
     return false;
   }
+  clearUnsynced(workout.id);
   return true;
 };
 
@@ -91,6 +141,7 @@ export const deleteWorkout = async (id: string): Promise<boolean> => {
     return true;
   }
 
+  clearUnsynced(id);
   const { error } = await supabase
     .from('workouts')
     .delete()

@@ -5,7 +5,7 @@ import { AI_SYSTEM_PROMPT } from '../constants';
 import { parseAIWorkoutText } from '../utils/parser';
 import { fetchWorkouts, fetchWeights, saveWorkout } from '../utils/supabaseApi';
 import { buildTrainingContext } from '../utils/aiContext';
-import { getModelCandidates } from '../utils/aiModel';
+import { getModelCandidates, type AIMode } from '../utils/aiModel';
 import { parseISO } from 'date-fns';
 
 interface AIChatProps {
@@ -36,6 +36,12 @@ const AIChat: React.FC<AIChatProps> = ({ apiKey, unit = 'lbs', onNavigateToLogge
     }];
   });
   const [input, setInput] = useState('');
+  const [mode, setMode] = useState<AIMode>(() => (localStorage.getItem('ai_mode') === 'smart' ? 'smart' : 'fast'));
+  const toggleMode = () => {
+    const next: AIMode = mode === 'smart' ? 'fast' : 'smart';
+    setMode(next);
+    localStorage.setItem('ai_mode', next);
+  };
   const [isLoading, setIsLoading] = useState(false);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
   const [alertMessage, setAlertMessage] = useState<string | null>(null);
@@ -75,7 +81,7 @@ const AIChat: React.FC<AIChatProps> = ({ apiKey, unit = 'lbs', onNavigateToLogge
 
     try {
       const genAI = new GoogleGenerativeAI(apiKey);
-      const modelNames = await getModelCandidates(apiKey);
+      const modelNames = await getModelCandidates(apiKey, mode);
 
       const todayString = new Date().toLocaleDateString('ja-JP', { weekday: 'short', year: 'numeric', month: 'short', day: 'numeric' });
       let workoutContext = `システム情報：本日の日付は ${todayString} です。何日前のトレーニングかなどを計算する際の絶対的な基準としてください。\n\n`;
@@ -336,9 +342,18 @@ const AIChat: React.FC<AIChatProps> = ({ apiKey, unit = 'lbs', onNavigateToLogge
             >
               ⚖️ 重量調整をお願い
             </button>
+            <button
+              className="action-button secondary"
+              style={{ fontSize: '0.85rem', padding: '0.4rem 1rem', borderRadius: 'var(--radius-full)', marginLeft: 'auto' }}
+              onClick={toggleMode}
+              disabled={isLoading}
+              title="速い: すぐ返答 / じっくり: 賢いが遅い"
+            >
+              {mode === 'smart' ? '🧠 じっくり' : '⚡ 速い'}
+            </button>
             <button 
               className="action-button secondary"
-              style={{ fontSize: '0.85rem', padding: '0.4rem 1rem', borderRadius: 'var(--radius-full)', marginLeft: 'auto', color: 'var(--warning)', borderColor: 'rgba(244, 63, 94, 0.2)' }}
+              style={{ fontSize: '0.85rem', padding: '0.4rem 1rem', borderRadius: 'var(--radius-full)', color: 'var(--warning)', borderColor: 'rgba(244, 63, 94, 0.2)' }}
               onClick={handleClearChatClick}
               disabled={isLoading}
             >

@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Plus, Trash2, Copy, Check, Dumbbell, ChevronLeft, ChevronRight, Calendar as CalendarIcon, X } from 'lucide-react';
 import { format, addMonths, subMonths, startOfMonth, endOfMonth, startOfWeek, endOfWeek, isSameMonth, isSameDay, addDays } from 'date-fns';
 import type { DailyWorkout } from '../types';
-import { fetchWorkouts, saveWorkout, deleteWorkout } from '../utils/supabaseApi';
+import { fetchWorkouts, saveWorkout as saveWorkoutApi, deleteWorkout, hasUnsyncedWorkouts } from '../utils/supabaseApi';
 
 const BODY_PARTS = ['胸', '背中', '足', '肩', '腕', '腹筋', '有酸素', '全身', 'その他', '肩・腕', 'オフ'];
 
@@ -27,6 +27,16 @@ const WorkoutLogger: React.FC<WorkoutLoggerProps> = ({ unit = 'lbs', initialDate
   const [workouts, setWorkouts] = useState<DailyWorkout[]>([]);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [editingIds, setEditingIds] = useState<Record<string, boolean>>({});
+  const [syncFailed, setSyncFailed] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => () => { mounted.current = false; }, []);
+
+  // Saves and shows a warning if the server rejected it (the data stays on this device and is retried)
+  const saveWorkout = async (w: DailyWorkout) => {
+    const ok = await saveWorkoutApi(w);
+    if (mounted.current) setSyncFailed(!ok || hasUnsyncedWorkouts());
+    return ok;
+  };
   
   // Calendar state
   const [currentMonth, setCurrentMonth] = useState(initialDate || new Date());
@@ -64,6 +74,7 @@ const WorkoutLogger: React.FC<WorkoutLoggerProps> = ({ unit = 'lbs', initialDate
   const loadWorkouts = async () => {
     const data = await fetchWorkouts();
     setWorkouts(data);
+    setSyncFailed(hasUnsyncedWorkouts());
   };
 
   const generateId = () => crypto.randomUUID();
@@ -361,6 +372,11 @@ const WorkoutLogger: React.FC<WorkoutLoggerProps> = ({ unit = 'lbs', initialDate
       <div style={{ marginBottom: '2rem' }}>
         <h2 style={{ fontSize: '2rem', fontWeight: 700, margin: 0, color: 'var(--text-primary)' }}>Workout Logger</h2>
       </div>
+      {syncFailed && (
+        <div style={{ marginBottom: '1.5rem', padding: '0.75rem 1rem', borderRadius: 'var(--radius-md)', background: 'rgba(244, 63, 94, 0.1)', border: '1px solid rgba(244, 63, 94, 0.3)', color: 'var(--warning)', fontSize: '0.9rem' }}>
+          サーバーに保存できていない記録があります。この端末には残してあり、次に開いた時に自動で再送します。ログインし直すと直ることがあります。
+        </div>
+      )}
 
       {renderCalendar()}
 
