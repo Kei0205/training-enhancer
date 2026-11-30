@@ -11,6 +11,13 @@ interface DashboardProps {
   onNavigateToLogger?: (date: Date) => void;
 }
 
+// Converts a body weight between units, rounded to 0.1
+const convertWeight = (value: number, from: 'lbs' | 'kg', to: 'lbs' | 'kg') => {
+  if (from === to) return value;
+  const converted = from === 'kg' ? value * 2.20462 : value * 0.453592;
+  return Math.round(converted * 10) / 10;
+};
+
 const Dashboard: React.FC<DashboardProps> = ({ unit = 'lbs', onNavigateToLogger }) => {
   const [workouts, setWorkouts] = useState<DailyWorkout[]>([]);
   const [weights, setWeights] = useState<BodyWeightLog[]>([]);
@@ -23,6 +30,8 @@ const Dashboard: React.FC<DashboardProps> = ({ unit = 'lbs', onNavigateToLogger 
   const [isWeightModalOpen, setIsWeightModalOpen] = useState(false);
   const [newWeight, setNewWeight] = useState('');
   const [weightModalDate, setWeightModalDate] = useState<Date>(new Date());
+  // Unit used for typing in the weight modal; saved values are converted to the app's unit
+  const [weightInputUnit, setWeightInputUnit] = useState<'lbs' | 'kg'>(unit);
 
   useEffect(() => {
     const loadData = async () => {
@@ -213,9 +222,24 @@ const Dashboard: React.FC<DashboardProps> = ({ unit = 'lbs', onNavigateToLogger 
   // Opens the weight modal for the given date, prefilled with the existing record if any
   const openWeightModal = (date: Date) => {
     const existing = weights.find(w => w.date === format(date, 'yyyy-MM-dd'));
+    let inputUnit: 'lbs' | 'kg' = unit;
+    try {
+      const saved = localStorage.getItem('weight_input_unit');
+      if (saved === 'lbs' || saved === 'kg') inputUnit = saved;
+    } catch { /* ignore */ }
     setWeightModalDate(date);
-    setNewWeight(existing ? String(existing.weight) : '');
+    setWeightInputUnit(inputUnit);
+    setNewWeight(existing ? String(convertWeight(existing.weight, unit, inputUnit)) : '');
     setIsWeightModalOpen(true);
+  };
+
+  // Switches the modal's input unit, converting any value already typed
+  const switchWeightInputUnit = (next: 'lbs' | 'kg') => {
+    if (next === weightInputUnit) return;
+    const w = parseFloat(newWeight);
+    if (!isNaN(w)) setNewWeight(String(convertWeight(w, weightInputUnit, next)));
+    setWeightInputUnit(next);
+    try { localStorage.setItem('weight_input_unit', next); } catch { /* ignore */ }
   };
 
   const closeWeightModal = () => {
@@ -225,7 +249,7 @@ const Dashboard: React.FC<DashboardProps> = ({ unit = 'lbs', onNavigateToLogger 
 
   const handleSaveWeight = async () => {
     if (!newWeight) return;
-    const w = parseFloat(newWeight);
+    const w = convertWeight(parseFloat(newWeight), weightInputUnit, unit);
     if (isNaN(w)) return;
 
     const newLog: BodyWeightLog = {
@@ -649,11 +673,34 @@ const Dashboard: React.FC<DashboardProps> = ({ unit = 'lbs', onNavigateToLogger 
                   if (e.key === 'Enter') handleSaveWeight();
                   if (e.key === 'Escape') closeWeightModal();
                 }}
-                style={{ flex: 1, fontSize: '1.5rem', textAlign: 'center', padding: '0.75rem' }}
+                style={{ flex: 1, minWidth: 0, fontSize: '1.5rem', textAlign: 'center', padding: '0.75rem' }}
                 autoFocus
               />
-              <span style={{ fontSize: '1.25rem', fontWeight: 600, color: 'var(--text-secondary)' }}>{unit}</span>
+              <div style={{ display: 'flex', borderRadius: 'var(--radius-full)', border: '1px solid var(--accent-primary)', overflow: 'hidden', flexShrink: 0 }}>
+                {(['kg', 'lbs'] as const).map(u => (
+                  <button
+                    key={u}
+                    type="button"
+                    onClick={() => switchWeightInputUnit(u)}
+                    style={{
+                      padding: '0.5rem 0.75rem', border: 'none', cursor: 'pointer',
+                      fontSize: '1rem', fontWeight: 700,
+                      background: weightInputUnit === u ? 'var(--accent-primary)' : 'transparent',
+                      color: weightInputUnit === u ? 'white' : 'var(--text-secondary)'
+                    }}
+                  >
+                    {u}
+                  </button>
+                ))}
+              </div>
             </div>
+            {weightInputUnit !== unit && (
+              <div style={{ marginTop: '-1rem', marginBottom: '1.5rem', textAlign: 'center', fontSize: '0.85rem', color: 'var(--text-muted)' }}>
+                {!isNaN(parseFloat(newWeight))
+                  ? `= ${convertWeight(parseFloat(newWeight), weightInputUnit, unit)} ${unit} として保存されます`
+                  : `${unit} に換算して保存されます`}
+              </div>
+            )}
             <div style={{ display: 'flex', gap: '1rem' }}>
               <button
                 onClick={closeWeightModal}
