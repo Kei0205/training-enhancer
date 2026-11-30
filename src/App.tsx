@@ -58,7 +58,7 @@ function App() {
     }
   };
 
-const APP_VERSION = 'v1.1.20';
+const APP_VERSION = 'v1.1.21';
 
   return (
     <>
